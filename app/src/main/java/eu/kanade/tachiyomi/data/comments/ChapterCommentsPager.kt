@@ -1,0 +1,100 @@
+package eu.kanade.tachiyomi.data.comments
+
+import eu.kanade.tachiyomi.source.Source
+import eu.kanade.tachiyomi.source.model.CommentsPage
+import eu.kanade.tachiyomi.source.model.SChapter
+import eu.kanade.tachiyomi.source.model.SComment
+import org.jsoup.Jsoup
+import org.jsoup.nodes.Document
+import org.jsoup.safety.Safelist
+
+class CommentsUnsupportedException : Exception()
+
+/**
+ * Loads a chapter's comments one page at a time: from the source when it provides them, otherwise
+ * from the WordPress comments in the chapter's web page. A failed load can simply be repeated.
+ *
+ * @param chapterUrl address of the chapter on the website, null when it has none.
+ * @param fetchDocument downloads a web page with the source's network client.
+ */
+class ChapterCommentsPager(
+    private val source: Source,
+    private val chapter: SChapter,
+    private val chapterUrl: String?,
+    private val fetchDocument: suspend (String) -> Document,
+) {
+    private var nextSourcePage = 1
+    private var useWebPage = false
+
+    private val pendingUrls = ArrayDeque(listOfNotNull(chapterUrl))
+    private val visitedUrls = mutableSetOf<String>()
+    private val seenIds = mutableSetOf<String>()
+
+    suspend fun loadNext(): CommentsPage {
+        if (!useWebPage) {
+            try {
+                val page = source.getChapterComments(chapter, nextSourcePage).withNewComments()
+                nextSourcePage++
+                // Some sites repeat the last page instead of returning an empty one
+                return if (page.comments.isEmpty()) page.copy(hasNextPage = false) else page
+            } catch (e: UnsupportedOperationException) {
+                if (nextSourcePage > 1) throw e
+            } catch (e: LinkageError) {
+                // Extension built before the method existed
+                if (nextSourcePage > 1) throw e
+            }
+            useWebPage = true
+        }
+        return loadFromWebPage()
+    }
+
+    suspend fun post(text: String, parentId: String?) = source.postChapterComment(chapter, text, parentId)
+
+    private suspend fun loadFromWebPage(): CommentsPage {
+        while (true) {
+            val url = pendingUrls.firstOrNull()
+                ?: if (visitedUrls.isEmpty()) {
+                    throw CommentsUnsupportedException()
+                } else {
+                    return CommentsPage(emptyList(), false)
+                }
+            val result = WordPressCommentsParser.parse(fetchDocument(url))
+            if (result == null && visitedUrls.isEmpty()) throw CommentsUnsupportedException()
+
+            visitedUrls += url.trimEnd('/')
+            result?.selfUrls?.mapTo(visitedUrls) { it.trimEnd('/') }
+            pendingUrls += result?.pageUrls.orEmpty()
+            val remaining = pendingUrls.distinctBy { it.trimEnd('/') }.filter { it.trimEnd('/') !in visitedUrls }
+            pendingUrls.clear()
+            pendingUrls += remaining
+
+            val page = CommentsPage(result?.comments.orEmpty(), pendingUrls.isNotEmpty()).withNewComments()
+            if (page.comments.isNotEmpty() || !page.hasNextPage) return page
+        }
+    }
+
+    private fun CommentsPage.withNewComments() =
+        copy(comments = comments.filter { seenIds.add(it.id) }.map { it.sanitized() })
+
+    private fun CommentsPage.copy(
+        comments: List<SComment> = this.comments,
+        hasNextPage: Boolean = this.hasNextPage,
+    ) = CommentsPage(
+        comments = comments,
+        hasNextPage = hasNextPage,
+        canPost = canPost,
+        loginUrl = loginUrl,
+    )
+
+    private fun SComment.sanitized(): SComment = SComment(
+        id = id,
+        author = author.trim(),
+        content = Jsoup.clean(content, chapterUrl.orEmpty(), Safelist.basic()),
+        avatarUrl = avatarUrl,
+        date = date,
+        dateText = dateText,
+        likes = likes,
+        isSpoiler = isSpoiler,
+        replies = replies.map { it.sanitized() },
+    )
+}

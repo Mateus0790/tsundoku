@@ -11,6 +11,7 @@ import eu.kanade.tachiyomi.jsplugin.runtime.PluginRuntime
 import eu.kanade.tachiyomi.network.NetworkHelper
 import eu.kanade.tachiyomi.source.CatalogueSource
 import eu.kanade.tachiyomi.source.ConfigurableSource
+import eu.kanade.tachiyomi.source.model.CommentsPage
 import eu.kanade.tachiyomi.source.model.Filter
 import eu.kanade.tachiyomi.source.model.FilterList
 import eu.kanade.tachiyomi.source.model.MangasPage
@@ -1589,6 +1590,29 @@ class JsSource(
         } catch (e: Exception) {
             logcat(LogPriority.ERROR, e) { "Error fetching page text for ${plugin.name}" }
             throw e
+        }
+    }
+
+    override suspend fun getChapterComments(chapter: SChapter, page: Int): CommentsPage = withContext(Dispatchers.IO) {
+        requirePluginFunction("parseComments")
+        val path = escapeJsString(resolvePluginPath(chapter.url))
+        val result = executePluginMethod("plugin.parseComments('$path', $page)")
+        JsCommentsParser.parse(json.parseToJsonElement(result), page)
+    }
+
+    override suspend fun postChapterComment(chapter: SChapter, text: String, parentId: String?) {
+        withContext(Dispatchers.IO) {
+            requirePluginFunction("postComment")
+            val path = escapeJsString(resolvePluginPath(chapter.url))
+            // JSON strings are valid JS literals and keep line breaks intact
+            val args = "${JsonPrimitive(text)}, ${JsonPrimitive(parentId)}"
+            executePluginMethod("plugin.postComment('$path', $args)")
+        }
+    }
+
+    private suspend fun requirePluginFunction(name: String) {
+        if (executePluginMethod("typeof plugin.$name === 'function'") != "true") {
+            throw UnsupportedOperationException("Plugin has no $name")
         }
     }
 

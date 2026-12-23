@@ -33,6 +33,7 @@ import eu.kanade.presentation.reader.appbars.deserializeBottomBarItems
 import eu.kanade.presentation.reader.appbars.serialize
 import eu.kanade.tachiyomi.data.cache.ChapterCache
 import eu.kanade.tachiyomi.data.cache.CoverCache
+import eu.kanade.tachiyomi.data.comments.ChapterCommentsPager
 import eu.kanade.tachiyomi.data.download.DownloadCache
 import eu.kanade.tachiyomi.data.download.DownloadManager
 import eu.kanade.tachiyomi.data.download.DownloadProvider
@@ -44,12 +45,16 @@ import eu.kanade.tachiyomi.data.track.source.SourceTrackerDispatcher
 import eu.kanade.tachiyomi.data.translation.TranslationService
 import eu.kanade.tachiyomi.jsplugin.JsPluginManager
 import eu.kanade.tachiyomi.jsplugin.source.JsSource
+import eu.kanade.tachiyomi.network.GET
+import eu.kanade.tachiyomi.network.NetworkHelper
+import eu.kanade.tachiyomi.network.awaitSuccess
 import eu.kanade.tachiyomi.network.interceptor.InteractiveRateLimitBypass
 import eu.kanade.tachiyomi.source.Source
 import eu.kanade.tachiyomi.source.isNovelSource
 import eu.kanade.tachiyomi.source.model.Page
 import eu.kanade.tachiyomi.source.online.HttpSource
 import eu.kanade.tachiyomi.source.rateLimitHost
+import eu.kanade.tachiyomi.ui.reader.comments.ReaderComments
 import eu.kanade.tachiyomi.ui.reader.loader.ChapterLoader
 import eu.kanade.tachiyomi.ui.reader.loader.DownloadPageLoader
 import eu.kanade.tachiyomi.ui.reader.loader.HttpPageLoader
@@ -66,6 +71,7 @@ import eu.kanade.tachiyomi.ui.reader.viewer.Viewer
 import eu.kanade.tachiyomi.ui.reader.viewer.text.NovelReaderViewer
 import eu.kanade.tachiyomi.ui.reader.viewer.text.shared.NovelChapterLinks
 import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewHosts
+import eu.kanade.tachiyomi.util.asJsoup
 import eu.kanade.tachiyomi.util.chapter.ChapterImageEmbedder
 import eu.kanade.tachiyomi.util.chapter.filterDownloaded
 import eu.kanade.tachiyomi.util.chapter.removeDuplicates
@@ -109,6 +115,7 @@ import kotlinx.coroutines.withContext
 import logcat.LogPriority
 import mihon.core.archive.archiveReader
 import mihon.core.metro.AppCoroutineScope
+import okhttp3.Headers
 import tachiyomi.core.common.preference.toggle
 import tachiyomi.core.common.util.system.logcat
 import tachiyomi.domain.chapter.interactor.GetChaptersByMangaId
@@ -173,6 +180,7 @@ class ReaderViewModel(
     private val novelDownloadPreferences: NovelDownloadPreferences,
     private val chapterImageEmbedder: ChapterImageEmbedder,
     private val jsPluginManager: JsPluginManager,
+    private val networkHelper: NetworkHelper,
 ) : ViewModel() {
     private val quoteManager: QuoteManager by lazy {
         QuoteManager(context)
@@ -2113,6 +2121,33 @@ class ReaderViewModel(
         }
     }
 
+    val comments = ReaderComments(viewModelScope, ::createCommentsPager)
+
+    private fun createCommentsPager(chapterId: Long): ChapterCommentsPager? {
+        val source = source ?: return null
+        val chapter = getCurrentChapter()?.chapter?.takeIf { it.id == chapterId }
+            ?: chapterList.find { it.chapter.id == chapterId }?.chapter
+            ?: return null
+        val sChapter = chapter.toSChapter()
+        val chapterUrl = source.getChapterUrlOrNull(sChapter)?.takeIf { it.startsWith("http") }
+        return ChapterCommentsPager(source, sChapter, chapterUrl) { url ->
+            withContext(Dispatchers.IO) {
+                val request = when (source) {
+                    is HttpSource -> source.client to source.headers
+                    is JsSource -> networkHelper.client to source.getCoverRequestHeaders(null)
+                    else -> networkHelper.client to Headers.EMPTY
+                }
+                request.first.newCall(GET(url, request.second)).awaitSuccess().asJsoup()
+            }
+        }
+    }
+
+    fun openCommentsDialog() {
+        val chapter = getCurrentChapter()?.chapter ?: return
+        mutableState.update { it.copy(dialog = Dialog.Comments(chapter)) }
+        comments.open(chapter.id)
+    }
+
     // Quotes functionality
     private fun quoteSourceName(): String? = source?.toString()
 
@@ -2162,6 +2197,7 @@ class ReaderViewModel(
         data object OrientationModeSelect : Dialog
         data object TranslationLanguageSelect : Dialog
         data class PageActions(val page: ReaderPage) : Dialog
+        data class Comments(val chapter: Chapter) : Dialog
     }
 
     sealed interface Event {

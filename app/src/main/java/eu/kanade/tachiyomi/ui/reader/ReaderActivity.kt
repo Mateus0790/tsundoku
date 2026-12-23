@@ -66,6 +66,7 @@ import com.google.android.material.transition.platform.MaterialContainerTransfor
 import com.hippo.unifile.UniFile
 import dev.zacsweers.metro.Inject
 import eu.kanade.domain.base.BasePreferences
+import eu.kanade.presentation.reader.ChapterCommentsSheet
 import eu.kanade.presentation.reader.DisplayRefreshHost
 import eu.kanade.presentation.reader.EstimatedStatusBarHeight
 import eu.kanade.presentation.reader.NovelStatusBar
@@ -93,6 +94,7 @@ import eu.kanade.tachiyomi.data.notification.NotificationReceiver
 import eu.kanade.tachiyomi.data.notification.Notifications
 import eu.kanade.tachiyomi.databinding.ReaderActivityBinding
 import eu.kanade.tachiyomi.jsplugin.source.JsSource
+import eu.kanade.tachiyomi.source.isLocalOrStub
 import eu.kanade.tachiyomi.source.online.HttpSource
 import eu.kanade.tachiyomi.ui.base.activity.BaseActivity
 import eu.kanade.tachiyomi.ui.main.MainActivity
@@ -171,6 +173,9 @@ class ReaderActivity : BaseActivity() {
 
     val viewModel by viewModels<ReaderViewModel> { graph.viewModelFactory }
     private var assistUrl: String? = null
+
+    // Set while the login page of the comments is open
+    private var refreshCommentsOnResume = false
 
     /**
      * Configuration at reader level, like background color or forced orientation.
@@ -709,6 +714,19 @@ class ReaderActivity : BaseActivity() {
                     onSave = viewModel::saveImage,
                 )
             }
+            is ReaderViewModel.Dialog.Comments -> {
+                val chapter = (state.dialog as ReaderViewModel.Dialog.Comments).chapter
+                val comments by viewModel.comments.state.collectAsState()
+                ChapterCommentsSheet(
+                    chapterTitle = chapterTitleOrNumber(chapter.name, chapter.chapterNumber),
+                    state = comments,
+                    onDismissRequest = onDismissRequest,
+                    onLoadMore = viewModel.comments::loadMore,
+                    onPost = viewModel.comments::post,
+                    onLogin = ::openCommentsLogin,
+                    onOpenInWebView = ::openChapterInWebView.takeIf { assistUrl != null },
+                )
+            }
             null -> {}
         }
 
@@ -795,6 +813,10 @@ class ReaderActivity : BaseActivity() {
      */
     override fun onResume() {
         super.onResume()
+        if (refreshCommentsOnResume) {
+            refreshCommentsOnResume = false
+            viewModel.comments.refresh()
+        }
         lifecycleScope.launch { viewModel.restartReadTimerSynced() }
         setMenuVisibility(viewModel.state.value.menuVisible)
         if (readerPreferences.novelTtsBackgroundPlayback.get() &&
@@ -1218,6 +1240,7 @@ class ReaderActivity : BaseActivity() {
                 supportsEditMode = (state.viewer as? NovelReaderViewer)?.supportsEditMode == true,
                 bottomBarItems = bottomBarItems,
                 onQuotes = ::onQuotesClicked,
+                onComments = viewModel::openCommentsDialog.takeIf { state.source?.isLocalOrStub() == false },
                 onFind = ::onFindInChapterClicked,
                 ttsOverlayBottomPadding = ttsOverlayBottomPadding,
                 onTopBarHeight = onTopBarHeight,
@@ -1362,6 +1385,8 @@ class ReaderActivity : BaseActivity() {
                     menuToggleToast?.cancel()
                     menuToggleToast = toast(if (enabled) MR.strings.on else MR.strings.off)
                 },
+                onClickComments = viewModel::openCommentsDialog
+                    .takeIf { state.source?.isLocalOrStub() == false },
                 onClickSettings = viewModel::openSettingsDialog,
             )
         }
@@ -1607,6 +1632,11 @@ class ReaderActivity : BaseActivity() {
         (viewModel.state.value.viewer as? NovelReaderViewer)?.onChapterNavigate("link")
         if (!readerPreferences.novelInfiniteScroll.get()) moveToPageIndex(0)
         return true
+    }
+
+    private fun openCommentsLogin(url: String) {
+        refreshCommentsOnResume = true
+        startActivity(WebViewActivity.newIntent(this, url, viewModel.source?.id, viewModel.source?.name))
     }
 
     private fun openChapterInBrowser() {
