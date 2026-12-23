@@ -47,6 +47,7 @@ import eu.kanade.tachiyomi.jsplugin.JsPluginManager
 import eu.kanade.tachiyomi.jsplugin.source.JsSource
 import eu.kanade.tachiyomi.network.GET
 import eu.kanade.tachiyomi.network.NetworkHelper
+import eu.kanade.tachiyomi.network.POST
 import eu.kanade.tachiyomi.network.awaitSuccess
 import eu.kanade.tachiyomi.network.interceptor.InteractiveRateLimitBypass
 import eu.kanade.tachiyomi.source.Source
@@ -71,7 +72,6 @@ import eu.kanade.tachiyomi.ui.reader.viewer.Viewer
 import eu.kanade.tachiyomi.ui.reader.viewer.text.NovelReaderViewer
 import eu.kanade.tachiyomi.ui.reader.viewer.text.shared.NovelChapterLinks
 import eu.kanade.tachiyomi.ui.reader.viewer.text.webview.NovelWebViewHosts
-import eu.kanade.tachiyomi.util.asJsoup
 import eu.kanade.tachiyomi.util.chapter.ChapterImageEmbedder
 import eu.kanade.tachiyomi.util.chapter.filterDownloaded
 import eu.kanade.tachiyomi.util.chapter.removeDuplicates
@@ -115,7 +115,9 @@ import kotlinx.coroutines.withContext
 import logcat.LogPriority
 import mihon.core.archive.archiveReader
 import mihon.core.metro.AppCoroutineScope
+import okhttp3.FormBody
 import okhttp3.Headers
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import tachiyomi.core.common.preference.toggle
 import tachiyomi.core.common.util.system.logcat
 import tachiyomi.domain.chapter.interactor.GetChaptersByMangaId
@@ -2130,14 +2132,24 @@ class ReaderViewModel(
             ?: return null
         val sChapter = chapter.toSChapter()
         val chapterUrl = source.getChapterUrlOrNull(sChapter)?.takeIf { it.startsWith("http") }
-        return ChapterCommentsPager(source, sChapter, chapterUrl) { url ->
+        val siteHost = chapterUrl?.toHttpUrlOrNull()?.host
+        return ChapterCommentsPager(source, sChapter, chapterUrl) { url, form ->
             withContext(Dispatchers.IO) {
-                val request = when (source) {
-                    is HttpSource -> source.client to source.headers
-                    is JsSource -> networkHelper.client to source.getCoverRequestHeaders(null)
-                    else -> networkHelper.client to Headers.EMPTY
+                val client = (source as? HttpSource)?.client ?: networkHelper.client
+                val headers = when {
+                    // Sources may put credentials in their headers
+                    url.toHttpUrlOrNull()?.host != siteHost -> Headers.EMPTY
+                    source is HttpSource -> source.headers
+                    source is JsSource -> source.getCoverRequestHeaders(null)
+                    else -> Headers.EMPTY
                 }
-                request.first.newCall(GET(url, request.second)).awaitSuccess().asJsoup()
+                val request = if (form == null) {
+                    GET(url, headers)
+                } else {
+                    val body = FormBody.Builder().apply { form.forEach { (name, value) -> add(name, value) } }.build()
+                    POST(url, headers.newBuilder().set("X-Requested-With", "XMLHttpRequest").build(), body)
+                }
+                client.newCall(request).awaitSuccess().use { it.body.string() }
             }
         }
     }

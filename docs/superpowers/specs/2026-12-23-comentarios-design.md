@@ -16,7 +16,8 @@ busca os dados e o app desenha a tela.
 - Curtir; comentários da obra inteira.
 - Enviar comentários pela leitura padrão do WordPress (lá, o botão abre o site).
 - Salvar comentários para ler offline.
-- Disqus e outros sistemas carregados por JavaScript.
+- Código específico para um site: o app só entende sistemas de comentários comuns (pedido do usuário).
+- Páginas seguintes do Disqus: só a primeira é lida.
 
 ## Abordagens
 - A. Mostrar o site num painel: cobre muitos sites, mas com o visual do site.
@@ -46,6 +47,7 @@ busca os dados e o app desenha a tela.
    capítulo e procura a lista de comentários padrão do WordPress. Sem isso nada apareceria no
    lançamento, porque nenhuma extensão atual fornece comentários. Se não achar, mostra
    "Esta fonte ainda não tem comentários" e "Abrir no navegador".
+   Também lê wpDiscuz e Disqus, com as mesmas requisições que a página do site faz.
 4. O HTML dos comentários é limpo antes de exibir: sem scripts; links abrem no navegador.
 5. Cache em memória por capítulo enquanto o leitor está aberto.
 

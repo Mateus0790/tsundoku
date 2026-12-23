@@ -5,26 +5,27 @@ import eu.kanade.tachiyomi.source.model.CommentsPage
 import eu.kanade.tachiyomi.source.model.SChapter
 import eu.kanade.tachiyomi.source.model.SComment
 import org.jsoup.Jsoup
-import org.jsoup.nodes.Document
 import org.jsoup.safety.Safelist
 
 class CommentsUnsupportedException : Exception()
 
 /**
  * Loads a chapter's comments one page at a time: from the source when it provides them, otherwise
- * from the WordPress comments in the chapter's web page. A failed load can simply be repeated.
+ * from the chapter's web page, when that uses WordPress, wpDiscuz or Disqus comments. A failed load
+ * can simply be repeated.
  *
  * @param chapterUrl address of the chapter on the website, null when it has none.
- * @param fetchDocument downloads a web page with the source's network client.
+ * @param fetcher downloads web pages with the source's network client.
  */
 class ChapterCommentsPager(
     private val source: Source,
     private val chapter: SChapter,
     private val chapterUrl: String?,
-    private val fetchDocument: suspend (String) -> Document,
+    private val fetcher: WebPageFetcher,
 ) {
     private var nextSourcePage = 1
     private var useWebPage = false
+    private var wpDiscuz: WpDiscuzComments? = null
 
     private val pendingUrls = ArrayDeque(listOfNotNull(chapterUrl))
     private val visitedUrls = mutableSetOf<String>()
@@ -51,6 +52,7 @@ class ChapterCommentsPager(
     suspend fun post(text: String, parentId: String?) = source.postChapterComment(chapter, text, parentId)
 
     private suspend fun loadFromWebPage(): CommentsPage {
+        wpDiscuz?.let { return it.loadNext().withNewComments() }
         while (true) {
             val url = pendingUrls.firstOrNull()
                 ?: if (visitedUrls.isEmpty()) {
@@ -58,8 +60,19 @@ class ChapterCommentsPager(
                 } else {
                     return CommentsPage(emptyList(), false)
                 }
-            val result = WordPressCommentsParser.parse(fetchDocument(url))
-            if (result == null && visitedUrls.isEmpty()) throw CommentsUnsupportedException()
+            val document = Jsoup.parse(fetcher.fetch(url), url)
+            val result = WordPressCommentsParser.parse(document)
+            if (visitedUrls.isEmpty() && result?.comments.isNullOrEmpty()) {
+                WpDiscuzComments.from(document, fetcher)?.let {
+                    wpDiscuz = it
+                    return it.loadNext().withNewComments()
+                }
+                DisqusComments.embedUrl(document)?.let { embedUrl ->
+                    val comments = DisqusComments.parse(fetcher.fetch(embedUrl)) ?: throw CommentsUnsupportedException()
+                    return CommentsPage(comments, false).withNewComments()
+                }
+                if (result == null) throw CommentsUnsupportedException()
+            }
 
             visitedUrls += url.trimEnd('/')
             result?.selfUrls?.mapTo(visitedUrls) { it.trimEnd('/') }

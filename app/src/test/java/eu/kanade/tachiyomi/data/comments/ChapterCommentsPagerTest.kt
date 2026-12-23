@@ -7,7 +7,7 @@ import eu.kanade.tachiyomi.source.model.SComment
 import io.mockk.coEvery
 import io.mockk.mockk
 import kotlinx.coroutines.test.runTest
-import org.jsoup.Jsoup
+import kotlinx.serialization.json.JsonPrimitive
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -22,9 +22,13 @@ class ChapterCommentsPagerTest {
     private val fetched = mutableListOf<String>()
     private val site = mutableMapOf<String, String>()
 
-    private fun pager(url: String? = BASE) = ChapterCommentsPager(source, chapter, url) {
-        fetched += it
-        Jsoup.parse(site[it] ?: throw IOException("offline"), it)
+    private val forms = mutableListOf<Map<String, String>>()
+
+    private fun pager(url: String? = BASE) = ChapterCommentsPager(source, chapter, url) { address, form ->
+        fetched += address
+        form?.let { forms += it }
+        site[form?.get("action")?.let { "$it ${form["offset"].orEmpty()}".trim() } ?: address]
+            ?: throw IOException("offline")
     }
 
     private fun page(id: Int, vararg links: String) =
@@ -119,6 +123,69 @@ class ChapterCommentsPagerTest {
         val pager = pager()
         assertTrue(pager.loadNext().hasNextPage)
         assertFalse(pager.loadNext().hasNextPage)
+    }
+
+    @Test
+    fun `loads wpDiscuz comments page by page`() = runTest {
+        coEvery { source.getChapterComments(chapter, 1) } throws UnsupportedOperationException()
+        site[BASE] = """<div id="comments"></div><script>var wpdiscuzAjaxObj = {"wc_post_id":"42",
+            "customAjaxUrl":"https:\/\/example.org\/ajax.php"};</script>"""
+        site["wpdGetNonce"] = """{"success":true,"data":{"wpdiscuz_nonce":"abc"}}"""
+        fun wpd(id: Int, replies: String = "") =
+            """<div id='wpd-comm-${id}_0' class='comment wpd-comment'><div class='wpd-comment-wrap'>
+               <div class='wpd-avatar'><img src='https://g.org/$id.png'></div>
+               <div class='wpd-comment-author'> Ana </div><div class='wpd-comment-date'>1 day ago</div>
+               <div class='wpd-comment-text'><p>text $id</p></div><div class='wpd-vote-result'>2</div>
+               </div><div id='anchor'></div>$replies</div>"""
+        fun response(html: String, more: String) =
+            """{"success":true,"data":{"comment_list":${JsonPrimitive(html)}$more}}"""
+        site["wpdLoadMoreComments 0"] = response(wpd(1, wpd(2)), ""","is_show_load_more":true,"last_parent_id":1""")
+        site["wpdLoadMoreComments 1"] = response(wpd(3), ""","is_show_load_more":false,"last_parent_id":3""")
+        val pager = pager()
+
+        val first = pager.loadNext()
+        val comment = first.comments.single()
+        assertEquals("1", comment.id)
+        assertEquals("Ana", comment.author)
+        assertEquals("<p>text 1</p>", comment.content)
+        assertEquals("https://g.org/1.png", comment.avatarUrl)
+        assertEquals("1 day ago", comment.dateText)
+        assertEquals(2, comment.likes)
+        assertEquals(listOf("2"), comment.replies.map { it.id })
+        assertTrue(first.hasNextPage)
+
+        val second = pager.loadNext()
+        assertEquals(listOf("3"), second.comments.map { it.id })
+        assertFalse(second.hasNextPage)
+        assertEquals(listOf(BASE) + List(3) { "https://example.org/ajax.php" }, fetched)
+        assertEquals("1", forms.last()["lastParentId"])
+        assertEquals("abc", forms.last()["wpdiscuz_nonce"])
+        assertTrue(forms.all { it["postId"] == "42" })
+    }
+
+    @Test
+    fun `loads Disqus comments`() = runTest {
+        coEvery { source.getChapterComments(chapter, 1) } throws UnsupportedOperationException()
+        site[BASE] = """<div id="disqus_thread"></div><script>
+            var disqus_config = function () { this.page.identifier = 'ch 1'; };
+            s.src = 'https://my-site.disqus.com/embed.js';</script>"""
+        val query = "base=default&f=my-site&t_i=ch%201&t_u=https%3A%2F%2Fexample.org%2Fchapter-1%2F"
+        site["https://disqus.com/embed/comments/?$query"] =
+            """<script type="text/json" id="disqus-threadData">{"response":{"posts":[
+               {"id":"1","parent":null,"message":"<p>hi</p>","createdAt":"2024-01-02T10:00:00","likes":4,
+                "author":{"name":"Ana","avatar":{"permalink":"https://disqus.com/a.jpg"}}},
+               {"id":"2","parent":1,"message":"yo","createdAt":"2024-01-02T11:00:00","author":{"name":"Leo"}},
+               {"id":"3","parent":null,"message":"x","isDeleted":true}]}}</script>"""
+
+        val page = pager().loadNext()
+        val comment = page.comments.single()
+        assertEquals("Ana", comment.author)
+        assertEquals("<p>hi</p>", comment.content)
+        assertEquals(1704189600000L, comment.date)
+        assertEquals(4, comment.likes)
+        assertEquals("https://disqus.com/a.jpg", comment.avatarUrl)
+        assertEquals("Leo", comment.replies.single().author)
+        assertFalse(page.hasNextPage)
     }
 
     private companion object {
