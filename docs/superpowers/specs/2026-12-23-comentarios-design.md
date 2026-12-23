@@ -1,6 +1,6 @@
 # Comentários de capítulo — design
 
-Status: aguardando aprovação (2026-12-23)
+Status: aprovado em 2026-12-23, com o pedido de permitir login e comentar quando a extensão suportar
 
 ## Intenção
 Ler, dentro do app, o que os leitores comentaram no site da fonte sobre o capítulo.
@@ -13,7 +13,8 @@ busca os dados e o app desenha a tela.
 - Extensões antigas continuam funcionando sem mudança.
 
 ## Fora do escopo desta versão
-- Escrever, curtir ou responder; login; comentários da obra inteira.
+- Curtir; comentários da obra inteira.
+- Enviar comentários pela leitura padrão do WordPress (lá, o botão abre o site).
 - Salvar comentários para ler offline.
 - Disqus e outros sistemas carregados por JavaScript.
 
@@ -29,14 +30,18 @@ busca os dados e o app desenha a tela.
 - Spoilers marcados pela fonte ficam escondidos até o toque.
 - Só busca quando o painel abre. Carrega mais ao chegar no fim da lista.
 - Estados: carregando; nenhum comentário; erro com "Tentar de novo" e "Abrir no navegador".
-- O botão só aparece se a fonte suporta comentários (inclui a leitura padrão abaixo).
+- O botão aparece em toda fonte online; não aparece em fontes locais.
+- Se a extensão permitir: campo para comentar e responder, e botão "Login" quando for preciso entrar.
 
 ## Como funciona (decisões minhas, a revisar)
 1. **Contrato em `Source`** (`source-api`), com valores padrão, no mesmo modelo de `fetchPageText`:
-   `supportsComments = false` e `getChapterComments(chapter, page): CommentsPage`.
-   `CommentsPage(comments, hasNextPage)`; `SComment(id, author, avatarUrl, date, content, likes, isSpoiler, replies)`.
-2. **Plugins JS**: função opcional `plugin.parseComments(chapterPath, page)`, detectada com `typeof`,
-   como já é feito com `parsePage`. Devolve o mesmo formato em JSON.
+   - `getChapterComments(chapter, page): CommentsPage`. O padrão lança `UnsupportedOperationException`,
+     e aí o app usa a leitura padrão. Não precisa de um campo `supportsComments`.
+   - `postChapterComment(chapter, text, parentId)`, também opcional.
+   - `CommentsPage(comments, hasNextPage, canPost, loginUrl)`: a fonte diz se a pessoa já pode comentar
+     e onde faz login. O login abre no WebView do app, que divide os cookies com as extensões.
+2. **Plugins JS**: funções opcionais `plugin.parseComments(chapterPath, page)` e
+   `plugin.postComment(chapterPath, text, parentId)`, detectadas com `typeof`, como `parsePage`.
 3. **Leitura padrão para WordPress**: se a fonte não implementa comentários, o app baixa a página do
    capítulo e procura a lista de comentários padrão do WordPress. Sem isso nada apareceria no
    lançamento, porque nenhuma extensão atual fornece comentários. Se não achar, mostra
