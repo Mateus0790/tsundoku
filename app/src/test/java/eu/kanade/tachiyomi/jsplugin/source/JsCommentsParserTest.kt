@@ -1,0 +1,52 @@
+package eu.kanade.tachiyomi.jsplugin.source
+
+import kotlinx.serialization.json.Json
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+
+class JsCommentsParserTest {
+
+    private fun parse(json: String) = JsCommentsParser.parse(Json.parseToJsonElement(json), 1)
+
+    @Test
+    fun `reads every field`() {
+        val page = parse(
+            """{"hasNextPage":true,"canPost":true,"loginUrl":"https://x/login","comments":[{"id":5,"author":"Ana",
+               "content":"hi","avatarUrl":"https://x/a.png","date":"2024-01-02T10:00:00Z","likes":3,
+               "isSpoiler":true,"replies":[{"id":"6","author":"Leo","content":"yo"}]}]}""",
+        )
+        assertTrue(page.hasNextPage && page.canPost)
+        assertEquals("https://x/login", page.loginUrl)
+        val comment = page.comments.single()
+        assertEquals("5", comment.id)
+        assertEquals("Ana", comment.author)
+        assertEquals("https://x/a.png", comment.avatarUrl)
+        assertEquals(1704189600000L, comment.date)
+        assertEquals(3, comment.likes)
+        assertTrue(comment.isSpoiler)
+        assertEquals("6", comment.replies.single().id)
+    }
+
+    @Test
+    fun `tolerates missing fields`() {
+        val page = parse("""[{"content":"a","date":"yesterday"},{"author":"no text"},{"content":"b","date":null}]""")
+        assertFalse(page.hasNextPage || page.canPost)
+        assertEquals(listOf("a", "b"), page.comments.map { it.content })
+        assertEquals(2, page.comments.map { it.id }.toSet().size)
+        assertEquals("yesterday", page.comments.first().dateText)
+        assertEquals(0L, page.comments.first().date)
+    }
+
+    @Test
+    fun `accepts timestamps in seconds and milliseconds`() {
+        val page = parse("""[{"content":"a","date":1704189600},{"content":"b","date":1704189600000}]""")
+        assertEquals(listOf(1704189600000L, 1704189600000L), page.comments.map { it.date })
+    }
+
+    @Test
+    fun `nothing returned means no comments`() {
+        assertTrue(parse("null").comments.isEmpty())
+    }
+}
