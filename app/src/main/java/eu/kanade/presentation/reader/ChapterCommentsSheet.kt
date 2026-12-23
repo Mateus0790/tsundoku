@@ -39,6 +39,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLinkStyles
@@ -83,7 +84,11 @@ fun ChapterCommentsSheet(
     AdaptiveSheet(onDismissRequest = onDismissRequest, properties = imeAwareDialogProperties) {
         Column(modifier = Modifier.fillMaxHeight(0.85f).imePadding()) {
             Row(
-                modifier = Modifier.padding(start = MaterialTheme.padding.medium),
+                modifier = Modifier.padding(
+                    start = MaterialTheme.padding.medium,
+                    top = MaterialTheme.padding.small,
+                    bottom = MaterialTheme.padding.small,
+                ),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Column(modifier = Modifier.weight(1f)) {
@@ -219,7 +224,7 @@ private fun CommentItem(row: CommentRow, onReply: (() -> Unit)?) {
         AnnotatedString.fromHtml(
             comment.content,
             linkStyles = TextLinkStyles(SpanStyle(color = linkColor, textDecoration = TextDecoration.Underline)),
-        )
+        ).let { it.subSequence(0, it.text.trimEnd().length) } // Paragraphs end in blank lines
     }
 
     Row(
@@ -285,7 +290,14 @@ private fun CommentItem(row: CommentRow, onReply: (() -> Unit)?) {
                     )
                 }
                 if (onReply != null) {
-                    TextButton(onClick = onReply) { Text(stringResource(TDMR.strings.comments_reply)) }
+                    Text(
+                        text = stringResource(TDMR.strings.comments_reply),
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier
+                            .clickable(role = Role.Button, onClick = onReply)
+                            .padding(vertical = MaterialTheme.padding.small),
+                    )
                 }
             }
         }
